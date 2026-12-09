@@ -9,11 +9,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from typing import List, Annotated
 from fastapi import FastAPI, UploadFile, File
+from src.services.redis_db import RedisClient
 
 app = FastAPI()
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
+redis_cli = None
+
 # Define Item model
 class Item(BaseModel):
     name: str
@@ -30,6 +33,13 @@ user = User(name="xxxtentancion", items={})
 # ДОБАВЛЕНО: счётчик для генерации уникальных id
 next_item_id = 1
 
+@app.on_event("startup")
+async def startup():
+    global redis_cli
+    redis_cli = RedisClient()
+    redis_cli.get_redis_client()
+    return redis_cli
+
 @app.get("/", response_class=HTMLResponse)
 async def read_root(request: Request):
     message = f"hello {user.name}"
@@ -38,10 +48,11 @@ async def read_root(request: Request):
 # CREATE
 @app.post("/items/")
 async def create_item(item: Item):
-    global next_item_id  # ДОБАВЛЕНО: изменяем глобальный счётчик
-    item_id = next_item_id
-    next_item_id += 1
-    user.items[item_id] = item  # ИЗМЕНЕНО: пишем в то же хранилище, что и все операции
+    global redis_cli
+    redis_cli.set_redis_key('1', 100)
+    print(redis_cli.get_redis_key('1'))
+    item_id = len(user.items) + 1
+    user.items[item_id] = item
     return {"id": item_id, "item": item}
 
 @app.post("/upload/")
@@ -57,7 +68,6 @@ async def upload_files(files: Annotated[List[UploadFile], File(description="Uplo
 # READ
 @app.get("/items/{item_id}")
 async def read_item(item_id: int):
-    # ИЗМЕНЕНО: читаем из user.items, а не из несуществующего items
     if item_id in user.items:
         return user.items[item_id]
     return {"error": "Item not found"}
@@ -80,6 +90,7 @@ async def delete_item(item_id: int):
         deleted_item = user.items.pop(item_id)
         return {"message": "Item deleted", "item": deleted_item}
     return {"error": "Item not found"}
+
 
 
 if __name__ == "__main__":
