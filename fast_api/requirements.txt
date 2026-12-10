@@ -2,3 +2,5 @@ fastapi
 uvicorn
 pydantic
 jinja2
+redis
+python-multipart
