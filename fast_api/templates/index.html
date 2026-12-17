@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
     <meta charset="UTF-8">
     <title>FastAPI Template</title>
@@ -7,22 +7,32 @@
 </head>
 <body>
     <h1>Geeks for Geeks</h1>
-    <h1>{{ message }}</h1>
+    <h2>Пользователь: {{ user.name }}</h2>
+
+    <h3>Предметы пользователя:</h3>
 
     {% if user_items %}
-        <p>Список элементов:</p>
-        {% for k, v in user_items.items() %}
-            <p>{{ k }}: {{ v.name }} — {{ v.price }}</p>
-        {% endfor %}
+        <div class="items-container">
+            {% for idx, item in user_items %}
+                <div class="item-card">
+                    <p><strong>ID:</strong> {{ idx }}</p>
+                    <p><strong>Название:</strong> {{ item.name }}</p>
+                    <p><strong>Цена:</strong> {{ item.price }}</p>
+                </div>
+            {% endfor %}
+        </div>
     {% else %}
         <p>items not found</p>
     {% endif %}
 
+    <hr>
+
+    <h3>Загрузка файлов (PNG / JPG):</h3>
     <form action="http://127.0.0.1:8000/upload/" method="POST" enctype="multipart/form-data">
-        <label for="files">Choose files:</label>
-        <input type="file" id="files" name="files" accept=".jpg,.jpeg,.png,.pdf" multiple>
+        <label for="files">Выберите файлы:</label>
+        <input type="file" id="files" name="files" accept=".png,.jpg,.jpeg" multiple>
         <br><br>
-        <input type="submit" value="Upload">
+        <input type="submit" value="Загрузить">
     </form>
 </body>
 </html>
