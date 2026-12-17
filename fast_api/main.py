@@ -4,13 +4,15 @@ import os
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Request, UploadFile, File
+from fastapi import FastAPI, Request, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from src.services.redis_db import RedisClient
+
+ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 
 
 @asynccontextmanager
@@ -31,13 +33,22 @@ class Item(BaseModel):
     price: float
 
 
+class ItemResponse(Item):
+    id: int
+
+
 class User(BaseModel):
     name: str
-    items: dict[int, Item]
+    items: list[Item] = []
 
 
-user = User(name="xxxtentancion", items={})
-next_item_id = 1
+user = User(name="xxxtentancion", items=[])
+
+
+def find_item_index(item_id: int) -> int:
+    if item_id < 0 or item_id >= len(user.items):
+        raise HTTPException(status_code=404, detail="Item not found")
+    return item_id
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -46,28 +57,52 @@ async def read_root(request: Request):
         request=request,
         name="index.html",
         context={
-            "message": f"hello {user.name}",
-            "user_items": user.items,
+            "user": user,
+            "user_items": list(enumerate(user.items)),
         },
     )
 
 
-@app.post("/items/")
+@app.post("/items/", response_model=ItemResponse)
 async def create_item(item: Item, request: Request):
-    global next_item_id
     redis_cli = request.app.state.redis_cli
-    redis_cli.set_redis_key("1", 100)
-    print(redis_cli.get_redis_key("1"))
+    redis_cli.set_redis_key("last_item", item.name)
+    user.items.append(item)
+    return ItemResponse(id=len(user.items) - 1, **item.model_dump())
 
-    item_id = next_item_id
-    next_item_id += 1
-    user.items[item_id] = item
-    return {"id": item_id, "item": item}
+
+@app.get("/items/", response_model=list[ItemResponse])
+async def read_items():
+    return [
+        ItemResponse(id=i, **item.model_dump())
+        for i, item in enumerate(user.items)
+    ]
+
+
+@app.get("/items/{item_id}", response_model=ItemResponse)
+async def read_item(item_id: int):
+    idx = find_item_index(item_id)
+    item = user.items[idx]
+    return ItemResponse(id=idx, **item.model_dump())
+
+
+@app.put("/items/{item_id}", response_model=ItemResponse)
+async def update_item(item_id: int, item: Item):
+    idx = find_item_index(item_id)
+    user.items[idx] = item
+    return ItemResponse(id=idx, **item.model_dump())
+
+
+@app.delete("/items/{item_id}", response_model=ItemResponse)
+async def delete_item(item_id: int):
+    idx = find_item_index(item_id)
+    deleted = user.items.pop(idx)
+    return ItemResponse(id=idx, **deleted.model_dump())
 
 
 @app.post("/upload/")
 async def upload_files(
-    files: Annotated[List[UploadFile], File(description="Upload multiple files")],
+    files: Annotated[List[UploadFile], File(description="Upload PNG/JPG files")],
 ):
     upload_dir = Path("uploads")
     upload_dir.mkdir(exist_ok=True)
@@ -76,36 +111,22 @@ async def upload_files(
     for file in files:
         if not file.filename:
             continue
+
+        ext = Path(file.filename).suffix.lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File {file.filename} has unsupported extension. Allowed: PNG, JPG, JPEG",
+            )
+
         safe_name = os.path.basename(file.filename)
         content = await file.read()
         target = upload_dir / safe_name
         with open(target, "wb") as f:
             f.write(content)
         results.append({"filename": safe_name, "size": len(content)})
+
     return {"message": "Files uploaded successfully", "files": results}
-
-
-@app.get("/items/{item_id}")
-async def read_item(item_id: int):
-    if item_id in user.items:
-        return user.items[item_id]
-    return {"error": "Item not found"}
-
-
-@app.put("/items/{item_id}")
-async def update_item(item_id: int, item: Item):
-    if item_id in user.items:
-        user.items[item_id] = item
-        return {"message": "Item updated", "item": item}
-    return {"error": "Item not found"}
-
-
-@app.delete("/items/{item_id}")
-async def delete_item(item_id: int):
-    if item_id in user.items:
-        deleted_item = user.items.pop(item_id)
-        return {"message": "Item deleted", "item": deleted_item}
-    return {"error": "Item not found"}
 
 
 if __name__ == "__main__":
