@@ -13,12 +13,13 @@ from pydantic import BaseModel
 from src.services.redis_db import RedisClient
 
 ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg"}
+VISITS_KEY = "visits"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.redis_cli = RedisClient()
-    app.state.redis_cli.get_redis_client()
+    app.state.redis_connected = app.state.redis_cli.get_redis_client()
     yield
 
 
@@ -53,20 +54,35 @@ def find_item_index(item_id: int) -> int:
 
 @app.get("/", response_class=HTMLResponse)
 async def read_root(request: Request):
+    redis_cli = request.app.state.redis_cli
+    connected = request.app.state.redis_connected
+
+    visits = 0
+    if connected:
+        visits = redis_cli.increment_counter(VISITS_KEY)
+    else:
+        connected = redis_cli.get_redis_client()
+        if connected:
+            request.app.state.redis_connected = True
+            visits = redis_cli.increment_counter(VISITS_KEY)
+
+    status_text = "Redis подключён" if connected else "Redis недоступен"
+
     return templates.TemplateResponse(
         request=request,
         name="index.html",
         context={
             "user": user,
             "user_items": list(enumerate(user.items)),
+            "visits": visits,
+            "redis_status": status_text,
+            "redis_connected": connected,
         },
     )
 
 
 @app.post("/items/", response_model=ItemResponse)
-async def create_item(item: Item, request: Request):
-    redis_cli = request.app.state.redis_cli
-    redis_cli.set_redis_key("last_item", item.name)
+async def create_item(item: Item):
     user.items.append(item)
     return ItemResponse(id=len(user.items) - 1, **item.model_dump())
 
